@@ -76,3 +76,28 @@ def test_every_tool_is_decorated_and_unique():
     names = [fn.tool_meta["name"] for fn in tools.all_tools()]
     assert names == ["echo", "add", "sleep", "boom"]
     assert len(names) == len(set(names))
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), 10 ** 400])
+def test_add_rejects_non_json_numbers(value):
+    with pytest.raises(tools.ToolFailure, match="INVALID_ARGUMENT"):
+        tools.add(value, 1)
+
+
+def test_nonfinite_sum_is_never_returned():
+    with pytest.raises(tools.ToolFailure, match="INVALID_ARGUMENT"):
+        tools.add(1e308, 1e308)
+
+
+@pytest.mark.parametrize("text", ['"' * 30000, "\n" * 32000, "你好" * 10000, "x" * tools.MAX_TEXT_BYTES])
+def test_echo_accounts_for_wire_escaping(text):
+    import json
+    result = tools.echo(text)
+    assert result["truncated"] and result["len"] == len(text)
+    assert len(result["text"]) < len(text) and text.startswith(result["text"])
+    assert len(json.dumps(result, ensure_ascii=False).encode()) <= tools.MAX_RESULT_BYTES
+
+
+def test_invalid_unicode_is_an_argument_error():
+    with pytest.raises(tools.ToolFailure, match="INVALID_ARGUMENT"):
+        tools.echo("\ud800")
