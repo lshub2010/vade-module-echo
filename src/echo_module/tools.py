@@ -14,6 +14,8 @@ answers "what does this module offer".
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 from typing import Any, Callable
 
 __all__ = ["tool", "ToolFailure", "echo", "add", "sleep", "boom", "all_tools", "MAX_TEXT_BYTES"]
@@ -21,6 +23,7 @@ __all__ = ["tool", "ToolFailure", "echo", "add", "sleep", "boom", "all_tools", "
 #: One frame of plaintext is 65519 bytes (C-01 §7.5); refuse locally with a
 #: readable code instead of letting the transport drop the connection.
 MAX_TEXT_BYTES = 65519
+MAX_RESULT_BYTES = 48 * 1024  # leave room for the encrypted RPC envelope
 
 
 class ToolFailure(Exception):
@@ -63,6 +66,10 @@ def tool(
 def _require_text(value: Any, field: str) -> str:
     if not isinstance(value, str):
         raise ToolFailure("INVALID_ARGUMENT", f"{field} must be a string, got {type(value).__name__}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ToolFailure("INVALID_ARGUMENT", f"{field} must be valid UTF-8") from None
     return value
 
 
@@ -71,24 +78,46 @@ def _require_number(value: Any, field: str) -> float:
     # type hole the manifest says is a number.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ToolFailure("INVALID_ARGUMENT", f"{field} must be a number, got {type(value).__name__}")
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        raise ToolFailure("INVALID_ARGUMENT", f"{field} exceeds numeric range") from None
+    if not math.isfinite(number):
+        raise ToolFailure("INVALID_ARGUMENT", f"{field} must be finite")
+    return number
 
 
-@tool("echo", "原样返回输入文本，并给出字符长度", timeout_ms=5_000, idempotent=True)
+@tool("echo", "返回文本和原始字符长度；JSON 超过 48 KiB 时截断并标记 truncated", timeout_ms=5_000, idempotent=True)
 def echo(text: str) -> dict[str, Any]:
-    """Return `{text, len}` unchanged."""
+    """Preserve normal replies and account for JSON escaping before framing."""
     text = _require_text(text, "text")
     size = len(text.encode("utf-8"))
     if size > MAX_TEXT_BYTES:
         raise ToolFailure("PAYLOAD_TOO_LARGE", f"text is {size} bytes; the frame limit is {MAX_TEXT_BYTES}")
-    return {"text": text, "len": len(text)}
+    result = {"text": text, "len": len(text)}
+
+    def fits() -> bool:
+        return len(json.dumps(result, ensure_ascii=False).encode("utf-8")) <= MAX_RESULT_BYTES
+
+    if not fits():
+        result["truncated"] = True
+        low, high = 0, len(text)
+        while low < high:
+            mid = (low + high + 1) // 2
+            result["text"] = text[:mid]
+            if fits():
+                low = mid
+            else:
+                high = mid - 1
+        result["text"] = text[:low]
+    return result
 
 
 @tool("add", "两个数值相加，用于验证参数类型与返回值", timeout_ms=1_000, idempotent=True)
 def add(a: float, b: float) -> dict[str, Any]:
     left = _require_number(a, "a")
     right = _require_number(b, "b")
-    return {"sum": left + right}
+    return {"sum": _require_number(left + right, "sum")}
 
 
 @tool("sleep", "睡眠指定毫秒数；用于超时与取消的端到端验证", timeout_ms=30_000, idempotent=True)
