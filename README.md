@@ -12,8 +12,12 @@ generation, error mapping, timeout, cancellation, drain and reconnect.
 
 Boundaries: `text` is limited to 65519 UTF-8 bytes (`PAYLOAD_TOO_LARGE` above
 it — one frame of plaintext), `ms` is an integer in `0…30000`, `add` accepts
-numbers only (`bool` is rejected), and every argument not in the signature is
+finite numbers and sums only (`bool` is rejected), and every argument not in the signature is
 `INVALID_ARGUMENT`. There is no filesystem, network or subprocess access.
+
+The normal echo response is unchanged. When JSON-escaping the text would
+exceed the 48 KiB result budget, `text` is a UTF-8-safe prefix, `len` retains
+the original character count and `truncated: true` marks the shorter result.
 
 ## 页面（C-03 `ui.pages`，C-19）
 
@@ -47,10 +51,12 @@ PYTHONPATH=src python -m echo_module --print-manifest | diff - manifest.json   #
 ## Run
 
 ```bash
-pip install -e sdk/python
-pip install -e modules/echo
+# From this module checkout, with the matching 0.2.x SDK wheel in ../wheels.
+# Place exactly one matching SDK wheel there. Connecting also needs the C-01
+# vade_protocol Python binding and its native library; standalone can omit [core].
+python -m pip install ../wheels/vade_sdk-0.2.*.whl -e '.[core]'
 
-pytest modules/echo/tests -q                       # 19 tests, no core
+pytest tests -q                       # 19 tests, no core
 python -m echo_module --check                      # exit 0
 python -m echo_module --standalone echo --args '{"text":"hi"}'
 # {"ok": true, "result": {"text": "hi", "len": 2}}
