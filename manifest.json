@@ -2,7 +2,7 @@
   "capabilities": {
     "tools": [
       {
-        "description": "原样返回输入文本，并给出字符长度",
+        "description": "返回文本和原始字符长度；JSON 超过 48 KiB 时截断并标记 truncated",
         "idempotent": true,
         "input_schema": {
           "additionalProperties": false,
